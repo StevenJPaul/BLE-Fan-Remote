@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101418">
+<title>Fan Remote</title>
+<style>
+  :root {
+    --bg: #101418; --panel: #1a2027; --key: #252d36; --key-down: #323c47;
+    --line: #36414d; --text: #eef2f5; --muted: #a3afba;
+    --on: #6fd3b5; --on-bg: #1d3d36; --warn: #f3c26b; --bad: #ff9a8d;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0 auto; max-width: 480px; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, system-ui, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+    -webkit-text-size-adjust: 100%;
+  }
+  h1 { font-size: 20px; margin: 0; }
+  button, select {
+    font: inherit; color: inherit; background: var(--key); border: 1px solid var(--line);
+    border-radius: 14px; min-height: 48px; padding: 8px 14px;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  }
+  button:active:not(:disabled) { background: var(--key-down); }
+  button:disabled { opacity: .4; }
+  button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid var(--on); outline-offset: 2px; }
+  a { color: var(--on); }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .status { color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .status::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .status[data-s="connected"]::before { background: var(--on); }
+  .status[data-s="busy"]::before { background: var(--warn); }
+  .row { display: flex; gap: 10px; margin-bottom: 12px; }
+  .row button { flex: 1; }
+  .primary { min-height: 76px; font-size: 21px; background: var(--on); color: #07231c; border-color: var(--on); font-weight: 600; }
+  .primary:active:not(:disabled) { background: #56b99c; }
+  .msg { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 0 0 12px; background: var(--panel); }
+  .msg.bad { border-color: var(--bad); color: var(--bad); }
+  .msg.warn { border-color: var(--warn); color: var(--warn); }
+  .summary { text-align: center; padding: 14px 0 18px; }
+  .summary strong { display: block; font-size: 34px; line-height: 1.15; }
+  .summary span { color: var(--muted); font-size: 18px; }
+  .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .key { min-height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+  .key b { font-size: 20px; }
+  .key span { color: var(--muted); font-size: 17px; }
+  #power { min-height: 110px; } #power b { font-size: 26px; }
+  .key[aria-pressed="true"], .key.active { background: var(--on-bg); border-color: var(--on); }
+  .key[aria-pressed="true"] span, .key.active span { color: var(--on); }
+  .wide { grid-column: 1 / -1; }
+  .timer { display: grid; grid-template-columns: 72px 1fr 72px; align-items: center; text-align: center; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px; }
+  .timer button { min-height: 72px; font-size: 28px; }
+  .timer b { display: block; font-size: 20px; }
+  .timer span { color: var(--muted); }
+  details { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 8px; }
+  summary { min-height: 44px; display: flex; align-items: center; color: var(--muted); cursor: pointer; }
+  #log { background: #090c0f; border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin: 0; height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, Menlo, monospace; -webkit-user-select: text; user-select: text; }
+  label { display: block; color: var(--muted); margin-bottom: 12px; }
+  select { display: block; width: 100%; margin-top: 4px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Fan Remote</h1>
+  <div class="status" id="status" role="status" data-s="off">Not connected</div>
+</header>
+
+<p class="msg warn" id="unsupported" hidden>This browser can't control the fan. On an iPhone, open this page in the free <a href="https://apps.apple.com/app/id1492822055">Bluefy</a> app. On Android, use Chrome.</p>
+<p class="msg bad" id="error" role="alert" hidden></p>
+<p class="msg warn" id="assumed" hidden>The fan hasn't reported its settings, so the ones shown are assumed. The next button you press will also apply them.</p>
+
+<div class="row" id="connectRow">
+  <button id="connect" class="primary">Connect to fan</button>
+  <button id="reconnect" class="primary" hidden>Reconnect</button>
+</div>
+<div class="row" id="otherRow" hidden><button id="other">Choose the fan again</button></div>
+<div class="row" id="allRow" hidden><button id="showAll">Fan not listed? Show all devices</button></div>
+
+<main id="controls">
+  <div class="summary"><strong id="big"></strong><span id="sub">Connect to see the fan's state</span></div>
+  <div class="keys">
+    <button class="key wide" id="power"><b>On/Off</b><span></span></button>
+    <button class="key" id="speed"><b>Speed</b><span></span></button>
+    <button class="key" id="mode"><b>Mode</b><span></span></button>
+    <button class="key" id="osc"><b>Osc</b><span></span></button>
+    <button class="key" id="auto"><b>Auto</b><span></span></button>
+    <div class="timer wide">
+      <button id="timerDown" aria-label="Timer down 30 minutes">&minus;</button>
+      <div><b>Timer</b><span id="timer" aria-live="polite">--</span></div>
+      <button id="timerUp" aria-label="Timer up 30 minutes">+</button>
+    </div>
+    <button class="key wide" id="dim"><b>Dimming</b><span></span></button>
+  </div>
+</main>
+
+<details>
+  <summary>Connection and debug log</summary>
+  <div class="row"><button id="disconnect">Disconnect</button></div>
+  <div class="row">
+    <button id="query">Ask for status</button>
+    <button id="copy">Copy log</button>
+    <button id="clear">Clear</button>
+  </div>
+  <label>Write method
+    <select id="writeMode">
+      <option value="auto">Automatic</option>
+      <option value="with">With response</option>
+      <option value="without">Without response</option>
+    </select>
+  </label>
+  <pre id="log" tabindex="0" aria-label="Bytes sent and received"></pre>
+</details>
+
+<script>
+'use strict';
+/* Protocol evidence. CODE = read from OZFX 1.2.1 (com.microidea.fan). TESTED = worked on the real fan. */
+
+// CODE: ActivityScan.MYUUID, ActivityOZF5.onCreate. The service and characteristic share one UUID.
+const SERVICE = '00004458-0000-1000-8000-00805f9b34fb';
+const CHARACTERISTIC = '00004458-0000-1000-8000-00805f9b34fb';
+// CODE: SendMsg.getHeadQueryStr. TESTED: the fan answers with its status.
+const QUERY = [0x54, 0x0B, 0x01, 0x42, 0x00, 0x00, 0x0B, 0x01, 0x00, 0x01, 0xAF];
+// CODE: SendMsg.sendMsgHeandStr. TESTED: with POWER_ON_STATE below, the fan turned on.
+const HEAD = [0x54, 0x11, 0x01, 0x42, 0x00, 0x00, 0x0B, 0x01, 0x00, 0x02];
+// Six state bytes that follow the header. CODE: ActivityOZF5 off/bottom01..06/onCheckedChanged.
+const POWER = 0, OSC = 1, AUTO = 2, MODE = 3, SPEED = 4, TIMER = 5;
+// TESTED: on, low speed, everything else off.
+const POWER_ON_STATE = [1, 0, 0, 0, 0, 0];
+const TIMER_MAX = 16; // CODE: bottom04/bottom05. Half-hour steps, 0 to 8 hours.
+
+const OSC_NAMES = ['Off', '60°', '90°', '120°', '360°'];
+const MODE_NAMES = ['Normal', 'Sleep', 'Nature'];
+const SPEED_NAMES = ['Low', 'Medium', 'High'];
+
+const $ = id => document.getElementById(id);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(' ').toUpperCase();
+const sum = bytes => bytes.reduce((a, b) => a + b, 0) & 0xFF; // CODE: ActivityOZF5.sendMsg
+
+let device = null, characteristic = null;
+let status = 'off';        // off | busy | connected
+let state = null;          // six bytes, or null while unknown
+let assumed = false;       // true when state did not come from the fan
+let temperature = null;
+let session = 0;           // invalidates work from an older connection
+let wantConnected = false;
+let failed = false;        // the last connection attempt failed
+let retry = 0;             // cancels automatic reconnecting
+let lastSend = 0, resync = 0;
+let pendingState = null, sending = false;
+let gattChain = Promise.resolve();
+const logLines = [];
+
+function log(kind, text) {
+  const line = new Date().toTimeString().slice(0, 8) + ' ' + kind + ' ' + text;
+  logLines.push(line);
+  if (logLines.length > 400) logLines.shift();
+  const box = $('log');
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.textContent = logLines.join('\n');
+  if (atEnd) box.scrollTop = box.scrollHeight;
+}
+
+function showError(text) {
+  $('error').textContent = text || '';
+  $('error').hidden = !text;
+}
+
+function explain(e) {
+  const raw = String((e && e.message) || e);
+  const name = e && e.name;
+  if (name === 'NotFoundError' || /cancel/i.test(raw)) return 'No fan was selected. Check that it is plugged in and close to your phone, then try again.';
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'Bluetooth access was blocked. Allow Bluetooth for Bluefy in iPhone Settings, and open this page over HTTPS.';
+  if (raw === 'timeout') return 'The fan took too long to answer. Disconnect it in any other app or phone, move closer, and try again.';
+  if (name === 'NetworkError') return 'The Bluetooth connection failed. Disconnect the fan in any other app, move closer, and try again.';
+  return 'Bluetooth error: ' + raw;
+}
+
+function withTimeout(promise, ms) {
+  let t;
+  return Promise.race([promise, new Promise((_, no) => { t = setTimeout(() => no(new Error('timeout')), ms); })])
+    .finally(() => clearTimeout(t));
+}
+
+function setStatus(next) { status = next; render(); }
+
+/* ---------- Bluetooth ---------- */
+
+async function choose(all) {
+  if (status === 'busy') return;
+  retry++;
+  showError('');
+  try {
+    const picked = await navigator.bluetooth.requestDevice(all
+      ? { acceptAllDevices: true, optionalServices: [SERVICE] }
+      : { filters: [{ namePrefix: 'OZF5' }, { namePrefix: 'ozf5' }], optionalServices: [SERVICE] });
+    if (device && device !== picked) {
+      device.removeEventListener('gattserverdisconnected', onDisconnected);
+      if (device.gatt.connected) device.gatt.disconnect();
+    }
+    device = picked;
+    device.removeEventListener('gattserverdisconnected', onDisconnected);
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    log('--', 'Selected ' + (device.name || 'unnamed device'));
+    await open();
+  } catch (e) {
+    log('!!', (e.name || 'Error') + ': ' + (e.message || e));
+    showError(explain(e));
+    $('allRow').hidden = false;
+  }
+}
+
+async function open() {
+  const mine = ++session;
+  wantConnected = true;
+  characteristic = null; state = null; assumed = false; temperature = null; pendingState = null;
+  gattChain = Promise.resolve();
+  setStatus('busy');
+  try {
+    const found = await withTimeout((async () => {
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(SERVICE);
+      const c = await service.getCharacteristic(CHARACTERISTIC);
+      if (mine !== session) return null;
+      c.addEventListener('characteristicvaluechanged', onNotify);
+      await c.startNotifications();
+      return c;
+    })(), 20000);
+    if (mine !== session || !found) return false;
+    characteristic = found;
+    const p = found.properties || {};
+    log('--', 'Connected. write=' + !!p.write + ' writeWithoutResponse=' + !!p.writeWithoutResponse + ' notify=' + !!p.notify);
+    showError('');
+    failed = false;
+    $('allRow').hidden = true;
+    setStatus('connected');
+    readState(mine);
+    return true;
+  } catch (e) {
+    if (mine !== session) return false;
+    session++;
+    log('!!', (e.name || 'Error') + ': ' + (e.message || e));
+    try { device.gatt.disconnect(); } catch (_) {}
+    failed = true;
+    setStatus('off');
+    showError(e.name === 'NotFoundError'
+      ? 'Connected, but this device does not have the fan\'s 4458 service. Choose a different device.'
+      : explain(e));
+    return false;
+  }
+}
+
+async function readState(mine) {
+  for (let i = 0; i < 3 && mine === session && !state; i++) {
+    try { await write(QUERY); } catch (e) { log('!!', 'Status request failed: ' + (e.message || e)); }
+    await wait(1500);
+  }
+  if (mine === session && status === 'connected' && !state) {
+    log('--', 'No status reply. Using assumed settings.');
+    state = POWER_ON_STATE.slice();
+    state[POWER] = 0;
+    assumed = true;
+    render();
+  }
+}
+
+async function onDisconnected() {
+  if (!wantConnected || status === 'busy') return;
+  session++;
+  const mine = ++retry;
+  characteristic = null;
+  log('--', 'Connection lost');
+  setStatus('off');
+  for (const delay of [1000, 3000, 6000]) {
+    await wait(delay);
+    if (mine !== retry || !wantConnected || status !== 'off') return;
+    if (document.hidden) break; // returning to the page reconnects
+    log('--', 'Trying to reconnect');
+    if (await open()) return;
+  }
+  if (mine === retry && wantConnected && status === 'off') showError('The fan disconnected. Check that it is plugged in and nearby, then tap Reconnect.');
+}
+
+function disconnect() {
+  wantConnected = false;
+  session++; retry++;
+  characteristic = null; state = null; assumed = false;
+  try { device.gatt.disconnect(); } catch (_) {}
+  log('--', 'Disconnected');
+  setStatus('off');
+}
+
+// GATT allows one operation at a time, so writes are queued.
+function write(bytes) {
+  const c = characteristic;
+  const job = gattChain.then(async () => {
+    if (!c || c !== characteristic) throw new Error('not connected');
+    const p = c.properties || {}, choice = $('writeMode').value;
+    // OZFX uses Android's default, which is "without response" when the fan supports it.
+    const without = choice === 'without' || (choice === 'auto' && p.writeWithoutResponse);
+    const data = new Uint8Array(bytes);
+    log('TX', hex(data));
+    let op;
+    if (without && c.writeValueWithoutResponse) op = c.writeValueWithoutResponse(data);
+    else if (!without && c.writeValueWithResponse) op = c.writeValueWithResponse(data);
+    else op = c.writeValue(data);
+    await withTimeout(op, 5000);
+    await wait(60);
+  });
+  gattChain = job.catch(() => {});
+  return job;
+}
+
+function onNotify(event) {
+  if (characteristic && event.target !== characteristic) return;
+  const v = event.target.value;
+  const b = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  log('RX', hex(b));
+  // CODE: ActivityOZF5.mHandler.handleMessage accepts 18 bytes or more and reads from byte 10.
+  if (b.length < 18) return;
+  // TESTED: the fan's reply ends with the same kind of checksum as commands.
+  if (sum(Array.from(b.slice(0, -1))) !== b[b.length - 1]) { log('!!', 'Ignored a message with a bad checksum'); return; }
+  const next = Array.from(b.slice(10, 16));
+  temperature = b[16];
+  // A report sent before our latest command arrived would undo the button press on screen.
+  const stale = Date.now() - lastSend < 700 && state && next.some((x, i) => x !== state[i]);
+  if (stale || pendingState) {
+    clearTimeout(resync);
+    const mine = session;
+    resync = setTimeout(() => { if (mine === session && characteristic) write(QUERY).catch(() => {}); }, 900);
+  } else {
+    state = next;
+    assumed = false;
+  }
+  render();
+}
+
+/* ---------- Commands ---------- */
+
+async function change(edit) {
+  if (!state || status !== 'connected') return;
+  const next = state.slice();
+  edit(next);
+  state = next;
+  pendingState = next;
+  lastSend = Date.now();
+  render();
+  if (sending) return; // the running loop sends the newest state
+  sending = true;
+  const mine = session;
+  try {
+    while (pendingState && mine === session) {
+      const s = pendingState;
+      pendingState = null;
+      const frame = HEAD.concat(s);
+      await write(frame.concat(sum(frame)));
+      lastSend = Date.now();
+    }
+    showError('');
+  } catch (e) {
+    pendingState = null;
+    if (mine === session) {
+      log('!!', 'Command failed: ' + (e.message || e));
+      showError('The command didn\'t reach the fan. ' + explain(e));
+      write(QUERY).catch(() => {});
+    }
+  } finally {
+    sending = false;
+  }
+}
+
+const cycle = (i, count) => s => { s[i] = s[i] + 1 < count ? s[i] + 1 : 0; };
+$('power').onclick = () => change(s => { s[POWER] = s[POWER] ? 0 : 1; });
+$('speed').onclick = () => change(cycle(SPEED, 3));
+$('mode').onclick = () => change(cycle(MODE, 3));
+$('osc').onclick = () => change(cycle(OSC, 5));
+$('auto').onclick = () => change(cycle(AUTO, 2));
+$('dim').onclick = () => change(s => { s[POWER] = s[POWER] === 1 ? 3 : 1; });
+$('timerUp').onclick = () => change(cycle(TIMER, TIMER_MAX + 1));
+$('timerDown').onclick = () => change(s => { s[TIMER] = s[TIMER] ? s[TIMER] - 1 : TIMER_MAX; });
+
+/* ---------- Screen ---------- */
+
+const pick = (names, i) => names[Math.min(i, names.length - 1)];
+const timerText = t => t ? (t / 2) + (t === 2 ? ' hour' : ' hours') : 'Off';
+
+function render() {
+  const linked = status === 'connected', known = linked && !!state;
+  const on = known && state[POWER] !== 0;
+  $('status').dataset.s = status;
+  $('status').textContent = status === 'busy' ? 'Connecting…' : linked ? 'Connected' : 'Not connected';
+  $('connectRow').hidden = linked;
+  $('connect').hidden = !!device;
+  $('controls').hidden = !linked;
+  $('otherRow').hidden = linked || !device || status === 'busy' || !failed;
+  $('connect').disabled = status === 'busy' || !navigator.bluetooth;
+  $('connect').textContent = status === 'busy' ? 'Connecting…' : 'Connect to fan';
+  $('reconnect').hidden = !device;
+  $('reconnect').textContent = status === 'busy' ? 'Connecting…' : 'Reconnect';
+  $('reconnect').disabled = status === 'busy';
+  $('disconnect').disabled = !linked;
+  $('assumed').hidden = !(known && assumed);
+  $('query').disabled = !linked;
+
+  const key = (id, text, active, enabled) => {
+    const el = $(id);
+    el.querySelector('span').textContent = text;
+    el.classList.toggle('active', active);
+    el.disabled = !enabled;
+  };
+  const label = f => known ? f() : '--';
+  key('power', label(() => on ? 'Tap to turn off' : 'Tap to turn on'), on, known);
+  key('speed', label(() => pick(SPEED_NAMES, state[SPEED])), false, on);
+  key('mode', label(() => pick(MODE_NAMES, state[MODE])), on && state[MODE] > 0, on);
+  key('osc', label(() => pick(OSC_NAMES, state[OSC])), on && state[OSC] > 0, on);
+  key('auto', label(() => state[AUTO] ? 'On' : 'Off'), on && state[AUTO] > 0, on);
+  key('dim', label(() => state[POWER] > 1 ? 'Display is dim' : 'Display is bright'), on && state[POWER] > 1, on);
+  $('timer').textContent = label(() => timerText(state[TIMER]));
+  $('timerUp').disabled = $('timerDown').disabled = !on;
+
+  $('big').textContent = !linked ? '' : !known ? 'One moment…' : on ? 'Fan is on' : 'Fan is off';
+  $('sub').textContent = !known ? 'Reading the fan\'s settings'
+    : [on && pick(SPEED_NAMES, state[SPEED]) + ' speed', temperature && 'Room is ' + temperature + '°F'].filter(Boolean).join(' · ');
+}
+
+$('connect').onclick = () => choose(false);
+$('other').onclick = () => choose(false);
+$('showAll').onclick = () => choose(true);
+$('reconnect').onclick = () => { showError(''); if (device && status === 'off') { retry++; open(); } };
+$('disconnect').onclick = disconnect;
+$('query').onclick = () => write(QUERY).catch(e => showError(explain(e)));
+$('clear').onclick = () => { logLines.length = 0; $('log').textContent = ''; };
+$('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(logLines.join('\n'));
+    $('copy').textContent = 'Copied';
+  } catch (_) {
+    getSelection().selectAllChildren($('log'));
+    $('copy').textContent = 'Selected';
+  }
+  setTimeout(() => { $('copy').textContent = 'Copy log'; }, 1500);
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !device || !wantConnected) return;
+  if (status === 'connected') write(QUERY).catch(() => {});
+  else if (status === 'off') open();
+});
+
+// Where the browser remembers approved devices, connect without showing the picker.
+async function useKnownFan() {
+  if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return;
+  try {
+    const known = (await navigator.bluetooth.getDevices()).find(d => /^ozf5/i.test(d.name || ''));
+    if (!known || device || status !== 'off') return;
+    device = known;
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    log('--', 'Found a remembered fan: ' + known.name);
+    await open();
+  } catch (e) { log('--', 'Could not look up remembered devices: ' + (e.message || e)); }
+}
+
+if (!navigator.bluetooth) $('unsupported').hidden = false;
+render();
+useKnownFan();
+</script>
+</body>
+</html>
